@@ -831,12 +831,18 @@ export class SkylineStackGame {
           d.y = d.pivotY + ry - d.h * 0.5;
           d.towerWallX = livePivotX;
 
-          if (Math.abs(d.angle) >= d.detachAngle) {
+          // If the tipping block strikes any protruding lower block, detach immediately with real impulse
+          const hitLower = this._checkTippingLowerCollision(d, livePivotX);
+          if (hitLower || Math.abs(d.angle) >= d.detachAngle) {
             d.mode = 'freefall';
-            d.vx = d.dir * Math.max(55, Math.abs(d.angularVel * ry) * 0.72) + d.dir * 28;
-            d.vy = -d.angularVel * rx - 30;
-            d.detachGrace = 0.08;
-            this._spawnCornerDust(livePivotX, d.pivotY, 5);
+            d.vx = d.dir * Math.max(55, Math.abs(d.angularVel * ry) * 0.72) + d.dir * 32;
+            d.vy = hitLower ? Math.max(40, -d.angularVel * rx * 0.5) : -d.angularVel * rx - 30;
+            d.detachGrace = hitLower ? 0.04 : 0.08;
+            if (hitLower) {
+              this._resolveDebrisTowerCollisions(d);
+            } else {
+              this._spawnCornerDust(livePivotX, d.pivotY, 5);
+            }
             break;
           }
         }
@@ -847,8 +853,8 @@ export class SkylineStackGame {
         d.detachGrace = Math.max(0, d.detachGrace - dt);
       }
 
-      const freeSubDt = dt * 0.5;
-      for (let s = 0; s < 2; s += 1) {
+      const freeSubDt = dt / 3;
+      for (let s = 0; s < 3; s += 1) {
         d.x += d.vx * freeSubDt;
         d.y += d.vy * freeSubDt;
         d.vy -= GRAVITY * freeSubDt;
@@ -894,70 +900,173 @@ export class SkylineStackGame {
     }
   }
 
+  _getDebrisCorners(d) {
+    const hw = d.w * 0.5;
+    const hh = d.h * 0.5;
+    const cx = d.x;
+    const cy = d.y + hh;
+    const cosA = Math.cos(d.angle);
+    const sinA = Math.sin(d.angle);
+    // Canvas rotate(+angle) is CW; in world coords (+x right, +y up):
+    // x' = x*cos + y*sin, y' = -x*sin + y*cos
+    return [
+      { x: cx + (-hw * cosA + hh * sinA), y: cy + (hw * sinA + hh * cosA) },
+      { x: cx + (hw * cosA + hh * sinA), y: cy + (-hw * sinA + hh * cosA) },
+      { x: cx + (hw * cosA - hh * sinA), y: cy + (-hw * sinA - hh * cosA) },
+      { x: cx + (-hw * cosA - hh * sinA), y: cy + (hw * sinA - hh * cosA) },
+    ];
+  }
+
+  _checkTippingLowerCollision(d) {
+    const corners = this._getDebrisCorners(d);
+    const minK = Math.max(0, d.supportIdx - 4);
+    for (let k = d.supportIdx - 1; k >= minK; k -= 1) {
+      const blk = this.blocks[k];
+      const blkX = blk.x + this._getBlockSway(k);
+      const left = blkX - blk.w * 0.5;
+      const right = blkX + blk.w * 0.5;
+      const bottom = blk.y;
+      const top = blk.y + BLOCK_HEIGHT;
+
+      for (const c of corners) {
+        if (c.x > left && c.x < right && c.y > bottom && c.y < top) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  _applyCornerImpulse(d, contactX, contactY, nx, ny, restitution, friction, outDir) {
+    const cx = d.x;
+    const cy = d.y + d.h * 0.5;
+    const rx = contactX - cx;
+    const ry = contactY - cy;
+    const invI = 12 / (d.w * d.w + d.h * d.h);
+
+    // Velocity of contact point under CW angularVel (omega_z = -d.angularVel):
+    // v_p = v + omega x r = (vx + omega*ry, vy - omega*rx)
+    const vpx = d.vx + d.angularVel * ry;
+    const vpy = d.vy - d.angularVel * rx;
+    const vDotN = vpx * nx + vpy * ny;
+
+    if (vDotN < 0) {
+      // Cross product r x n (scalar z) for omega_z; convert sign for CW angularVel
+      const rCrossN = rx * ny - ry * nx;
+      const denom = 1 + rCrossN * rCrossN * invI;
+      const j = (-(1 + restitution) * vDotN) / denom;
+
+      d.vx += j * nx;
+      d.vy += j * ny;
+      // Change in CW angularVel is -(r x (j*n)) * invI
+      d.angularVel = clamp(d.angularVel - j * rCrossN * invI, -11, 11);
+
+      // Tangential friction impulse so the block rolls naturally along edges
+      const tx = -ny;
+      const ty = nx;
+      const vDotT = vpx * tx + vpy * ty;
+      const rCrossT = rx * ty - ry * tx;
+      const denomT = 1 + rCrossT * rCrossT * invI;
+      const maxF = j * friction;
+      const jt = clamp(-vDotT / denomT, -maxF, maxF);
+
+      d.vx += jt * tx;
+      d.vy += jt * ty;
+      d.angularVel = clamp(d.angularVel - jt * rCrossT * invI, -11, 11);
+    }
+
+    // Gentle outward bias away from tower so it never stalls flat on a lip
+    if (ny > 0.5 && Math.abs(d.vx) < 72) {
+      d.vx = outDir * 78;
+      d.angularVel = clamp(d.angularVel + outDir * 1.4, -11, 11);
+    }
+  }
+
   _resolveDebrisTowerCollisions(d) {
-    const absCos = Math.abs(Math.cos(d.angle));
-    const absSin = Math.abs(Math.sin(d.angle));
-    const halfW = absCos * (d.w * 0.5) + absSin * (d.h * 0.5);
-    const halfH = absSin * (d.w * 0.5) + absCos * (d.h * 0.5);
+    const hw = d.w * 0.5;
+    const hh = d.h * 0.5;
+    const invMin = -1;
 
-    let cx = d.x;
-    let cy = d.y + d.h * 0.5;
-    let collided = false;
-
+    // 1. Check all 4 rotated corners against every overlapping tower block
     for (let k = this.blocks.length - 1; k >= 0; k -= 1) {
       if (d.detachGrace > 0 && k === d.supportIdx) continue;
       const blk = this.blocks[k];
       const blkX = blk.x + this._getBlockSway(k);
-      const blkHalfW = blk.w * 0.5;
-      const blkBottom = blk.y;
-      const blkTop = blk.y + BLOCK_HEIGHT;
+      const left = blkX - blk.w * 0.5;
+      const right = blkX + blk.w * 0.5;
+      const bottom = blk.y;
+      const top = blk.y + BLOCK_HEIGHT;
 
-      if (cy + halfH <= blkBottom || cy - halfH >= blkTop) continue;
-      if (cx + halfW <= blkX - blkHalfW || cx - halfW >= blkX + blkHalfW) continue;
+      // Quick broadphase using max radius
+      const maxR = Math.hypot(hw, hh);
+      const cx0 = d.x;
+      const cy0 = d.y + hh;
+      if (cy0 + maxR <= bottom || cy0 - maxR >= top) continue;
+      if (cx0 + maxR <= left || cx0 - maxR >= right) continue;
 
-      const overlapX = (halfW + blkHalfW) - Math.abs(cx - blkX);
-      const blkCenterY = blkBottom + BLOCK_HEIGHT * 0.5;
-      const overlapY = (halfH + BLOCK_HEIGHT * 0.5) - Math.abs(cy - blkCenterY);
-      const outDir = Math.sign((cx - blkX) || d.dir || 1);
+      const corners = this._getDebrisCorners(d);
+      let deepest = 0;
+      let hit = null;
 
-      if (overlapY <= overlapX && cy > blkCenterY) {
-        // Landed/clipped on top of a protruding lower tower ledge: bounce & roll outward
-        cy += overlapY;
-        d.y = cy - d.h * 0.5;
-        d.vy = Math.max(Math.abs(d.vy) * 0.28, 75);
-        d.vx = outDir * Math.max(Math.abs(d.vx) * 0.65, 105);
-        d.angularVel = clamp(d.angularVel + outDir * 2.4, -10.5, 10.5);
-        d.dir = outDir;
-        if (d.scrapeCooldown <= 0) {
-          this._spawnCornerDust(blkX + outDir * blkHalfW, blkTop, 4);
-          d.scrapeCooldown = 0.12;
-        }
-      } else {
-        // Hit the side wall of a tower block: push fully outside & tumble down
-        cx = blkX + outDir * (blkHalfW + halfW);
-        d.x = cx;
-        d.vx = outDir * Math.max(Math.abs(d.vx) * 0.58, 74);
-        d.angularVel = clamp(d.angularVel + outDir * 1.45, -10.5, 10.5);
-        d.vy *= 0.85;
-        d.dir = outDir;
-        if (d.scrapeCooldown <= 0) {
-          this._spawnCornerDust(blkX + outDir * blkHalfW, cy, 3);
-          d.scrapeCooldown = 0.13;
+      for (const c of corners) {
+        if (c.x <= left || c.x >= right || c.y <= bottom || c.y >= top) continue;
+        const penLeft = c.x - left;
+        const penRight = right - c.x;
+        const penBottom = c.y - bottom;
+        const penTop = top - c.y;
+        const minPen = Math.min(penLeft, penRight, penBottom, penTop);
+
+        if (minPen > deepest) {
+          deepest = minPen;
+          if (minPen === penTop) {
+            hit = { x: c.x, y: top, nx: 0, ny: 1, pen: penTop };
+          } else if (minPen === penRight) {
+            hit = { x: right, y: c.y, nx: 1, ny: 0, pen: penRight };
+          } else if (minPen === penLeft) {
+            hit = { x: left, y: c.y, nx: -1, ny: 0, pen: penLeft };
+          } else {
+            hit = { x: c.x, y: bottom, nx: 0, ny: invMin, pen: penBottom };
+          }
         }
       }
-      collided = true;
+
+      if (hit) {
+        const outDir = Math.sign((d.x - blkX) || d.dir || 1);
+        d.x += hit.nx * hit.pen;
+        d.y += hit.ny * hit.pen;
+        this._applyCornerImpulse(d, hit.x, hit.y, hit.nx, hit.ny, 0.34, 0.42, outDir);
+        d.dir = hit.nx !== 0 ? hit.nx : outDir;
+
+        if (d.scrapeCooldown <= 0) {
+          this._spawnCornerDust(hit.x, hit.y, 4);
+          d.scrapeCooldown = 0.1;
+        }
+      }
     }
 
-    // Ground foundation pedestal collision (top at y = 0)
-    if (!collided && cy - halfH < 0 && cy > -BLOCK_HEIGHT) {
-      const pedHalfW = BLOCK_WIDTH * 0.5 + 28;
-      if (cx + halfW > -pedHalfW && cx - halfW < pedHalfW) {
-        const outDir = Math.sign(cx || d.dir || 1);
-        cy = halfH;
-        d.y = cy - d.h * 0.5;
-        d.vy = Math.max(Math.abs(d.vy) * 0.25, 65);
-        d.vx = outDir * Math.max(Math.abs(d.vx) * 0.68, 95);
-        d.angularVel = clamp(d.angularVel + outDir * 2.0, -10.5, 10.5);
+    // 2. Check rotated corners against the ground foundation pedestal (top at y = 0)
+    const pedHalfW = BLOCK_WIDTH * 0.5 + 28;
+    if (d.y - hh < 0 && d.y + hh > -BLOCK_HEIGHT) {
+      const corners = this._getDebrisCorners(d);
+      let maxPen = 0;
+      let hitCorner = null;
+      for (const c of corners) {
+        if (c.x > -pedHalfW && c.x < pedHalfW && c.y < 0 && c.y > -BLOCK_HEIGHT) {
+          const pen = -c.y;
+          if (pen > maxPen) {
+            maxPen = pen;
+            hitCorner = c;
+          }
+        }
+      }
+      if (hitCorner) {
+        const outDir = Math.sign(d.x || d.dir || 1);
+        d.y += maxPen;
+        this._applyCornerImpulse(d, hitCorner.x, 0, 0, 1, 0.32, 0.45, outDir);
+        if (d.scrapeCooldown <= 0) {
+          this._spawnCornerDust(hitCorner.x, 0, 4);
+          d.scrapeCooldown = 0.11;
+        }
       }
     }
   }

@@ -186,6 +186,10 @@ export class SkylineStackGame {
     const widthScale = width / WORLD_WIDTH;
     const heightScale = height / 640;
     this.scale = clamp(Math.min(widthScale, heightScale * 1.15), 0.55, 2.2);
+
+    if (this.rafId === null) {
+      this.renderNow();
+    }
   }
 
   startLoop() {
@@ -196,9 +200,18 @@ export class SkylineStackGame {
       this.lastFrameTime = now;
       this.update(dt);
       this.render();
-      this.rafId = window.requestAnimationFrame(tick);
+      if (this.rafId !== null) {
+        this.rafId = window.requestAnimationFrame(tick);
+      }
     };
     this.rafId = window.requestAnimationFrame(tick);
+  }
+
+  stopLoop() {
+    if (this.rafId !== null) {
+      window.cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
   }
 
   renderNow() {
@@ -285,6 +298,7 @@ export class SkylineStackGame {
   startNewGame() {
     this.state = 'playing';
     this._initTower(false);
+    this.startLoop();
     this.callbacks.onStateChange?.(this.state);
     this.callbacks.onLivesChange?.(this.lives);
     this.callbacks.onScoreChange?.({
@@ -298,13 +312,14 @@ export class SkylineStackGame {
   pause() {
     if (this.state !== 'playing') return;
     this.state = 'paused';
+    this.stopLoop();
     this.callbacks.onStateChange?.(this.state);
   }
 
   resume() {
     if (this.state !== 'paused') return;
     this.state = 'playing';
-    this.lastFrameTime = performance.now();
+    this.startLoop();
     this.callbacks.onStateChange?.(this.state);
   }
 
@@ -323,6 +338,7 @@ export class SkylineStackGame {
     this._spawnPopup(topX, top.y + BLOCK_HEIGHT + 34, 'REVIVED! +3 ♥', '#fda4af');
 
     this._spawnNextBlock(false);
+    this.startLoop();
     this.callbacks.onLivesChange?.(this.lives);
     this.callbacks.onStateChange?.(this.state);
     this.callbacks.onRevive?.();
@@ -817,8 +833,9 @@ export class SkylineStackGame {
 
           if (Math.abs(d.angle) >= d.detachAngle) {
             d.mode = 'freefall';
-            d.vx = d.dir * Math.max(45, Math.abs(d.angularVel * ry) * 0.65) + d.dir * 25;
+            d.vx = d.dir * Math.max(55, Math.abs(d.angularVel * ry) * 0.72) + d.dir * 28;
             d.vy = -d.angularVel * rx - 30;
+            d.detachGrace = 0.08;
             this._spawnCornerDust(livePivotX, d.pivotY, 5);
             break;
           }
@@ -826,34 +843,23 @@ export class SkylineStackGame {
         continue;
       }
 
-      d.x += d.vx * dt;
-      d.y += d.vy * dt;
-      d.vy -= GRAVITY * dt;
-      d.angle += d.angularVel * dt;
-
-      if (d.towerWallX != null && d.y < d.pivotY - 4 && d.y + d.h > 0) {
-        const halfExtentX =
-          Math.abs(Math.cos(d.angle)) * (d.w * 0.5) +
-          Math.abs(Math.sin(d.angle)) * (d.h * 0.5);
-        const innerEdge = d.x - d.dir * halfExtentX;
-        const crossedWall = d.dir > 0 ? innerEdge < d.towerWallX : innerEdge > d.towerWallX;
-
-        if (crossedWall) {
-          d.x = d.towerWallX + d.dir * halfExtentX;
-          d.vx = d.dir * Math.max(Math.abs(d.vx) * 0.55, 65);
-          d.angularVel = clamp(d.angularVel + d.dir * 1.1, -9, 9);
-          d.vy *= 0.88;
-          if (d.scrapeCooldown <= 0) {
-            this._spawnCornerDust(d.towerWallX, d.y + d.h * 0.5, 3);
-            d.scrapeCooldown = 0.14;
-          }
-        }
+      if (d.detachGrace > 0) {
+        d.detachGrace = Math.max(0, d.detachGrace - dt);
       }
 
-      if (d.life > 1.2 || d.y < this.cameraY - 180) {
+      const freeSubDt = dt * 0.5;
+      for (let s = 0; s < 2; s += 1) {
+        d.x += d.vx * freeSubDt;
+        d.y += d.vy * freeSubDt;
+        d.vy -= GRAVITY * freeSubDt;
+        d.angle += d.angularVel * freeSubDt;
+        this._resolveDebrisTowerCollisions(d);
+      }
+
+      if (d.life > 1.8 || d.y < this.cameraY - 220) {
         d.alpha -= dt * 0.85;
       }
-      if (d.alpha <= 0 || d.y < this.cameraY - 420) {
+      if (d.alpha <= 0 || d.y < this.cameraY - 460) {
         this.debris.splice(i, 1);
       }
     }
@@ -884,6 +890,74 @@ export class SkylineStackGame {
       this.popups[i].y += 28 * dt;
       if (this.popups[i].life >= this.popups[i].maxLife) {
         this.popups.splice(i, 1);
+      }
+    }
+  }
+
+  _resolveDebrisTowerCollisions(d) {
+    const absCos = Math.abs(Math.cos(d.angle));
+    const absSin = Math.abs(Math.sin(d.angle));
+    const halfW = absCos * (d.w * 0.5) + absSin * (d.h * 0.5);
+    const halfH = absSin * (d.w * 0.5) + absCos * (d.h * 0.5);
+
+    let cx = d.x;
+    let cy = d.y + d.h * 0.5;
+    let collided = false;
+
+    for (let k = this.blocks.length - 1; k >= 0; k -= 1) {
+      if (d.detachGrace > 0 && k === d.supportIdx) continue;
+      const blk = this.blocks[k];
+      const blkX = blk.x + this._getBlockSway(k);
+      const blkHalfW = blk.w * 0.5;
+      const blkBottom = blk.y;
+      const blkTop = blk.y + BLOCK_HEIGHT;
+
+      if (cy + halfH <= blkBottom || cy - halfH >= blkTop) continue;
+      if (cx + halfW <= blkX - blkHalfW || cx - halfW >= blkX + blkHalfW) continue;
+
+      const overlapX = (halfW + blkHalfW) - Math.abs(cx - blkX);
+      const blkCenterY = blkBottom + BLOCK_HEIGHT * 0.5;
+      const overlapY = (halfH + BLOCK_HEIGHT * 0.5) - Math.abs(cy - blkCenterY);
+      const outDir = Math.sign((cx - blkX) || d.dir || 1);
+
+      if (overlapY <= overlapX && cy > blkCenterY) {
+        // Landed/clipped on top of a protruding lower tower ledge: bounce & roll outward
+        cy += overlapY;
+        d.y = cy - d.h * 0.5;
+        d.vy = Math.max(Math.abs(d.vy) * 0.28, 75);
+        d.vx = outDir * Math.max(Math.abs(d.vx) * 0.65, 105);
+        d.angularVel = clamp(d.angularVel + outDir * 2.4, -10.5, 10.5);
+        d.dir = outDir;
+        if (d.scrapeCooldown <= 0) {
+          this._spawnCornerDust(blkX + outDir * blkHalfW, blkTop, 4);
+          d.scrapeCooldown = 0.12;
+        }
+      } else {
+        // Hit the side wall of a tower block: push fully outside & tumble down
+        cx = blkX + outDir * (blkHalfW + halfW);
+        d.x = cx;
+        d.vx = outDir * Math.max(Math.abs(d.vx) * 0.58, 74);
+        d.angularVel = clamp(d.angularVel + outDir * 1.45, -10.5, 10.5);
+        d.vy *= 0.85;
+        d.dir = outDir;
+        if (d.scrapeCooldown <= 0) {
+          this._spawnCornerDust(blkX + outDir * blkHalfW, cy, 3);
+          d.scrapeCooldown = 0.13;
+        }
+      }
+      collided = true;
+    }
+
+    // Ground foundation pedestal collision (top at y = 0)
+    if (!collided && cy - halfH < 0 && cy > -BLOCK_HEIGHT) {
+      const pedHalfW = BLOCK_WIDTH * 0.5 + 28;
+      if (cx + halfW > -pedHalfW && cx - halfW < pedHalfW) {
+        const outDir = Math.sign(cx || d.dir || 1);
+        cy = halfH;
+        d.y = cy - d.h * 0.5;
+        d.vy = Math.max(Math.abs(d.vy) * 0.25, 65);
+        d.vx = outDir * Math.max(Math.abs(d.vx) * 0.68, 95);
+        d.angularVel = clamp(d.angularVel + outDir * 2.0, -10.5, 10.5);
       }
     }
   }

@@ -130,11 +130,21 @@ export const playablesSDK = {
 
   onPause(callback) {
     if (typeof callback !== 'function') return () => {};
+    const sdk = getSDK();
     let unsubSdk = null;
     try {
-      unsubSdk = getSDK()?.system?.onPause?.(callback);
+      unsubSdk = sdk?.system?.onPause?.(callback);
     } catch {
       unsubSdk = null;
+    }
+
+    // Inside YouTube Playables, rely exclusively on ytgame.system.onPause (no Page Visibility API).
+    if (sdk?.IN_PLAYABLES_ENV) {
+      return () => {
+        if (typeof unsubSdk === 'function') {
+          unsubSdk();
+        }
+      };
     }
 
     const handleVisibility = () => {
@@ -154,11 +164,21 @@ export const playablesSDK = {
 
   onResume(callback) {
     if (typeof callback !== 'function') return () => {};
+    const sdk = getSDK();
     let unsubSdk = null;
     try {
-      unsubSdk = getSDK()?.system?.onResume?.(callback);
+      unsubSdk = sdk?.system?.onResume?.(callback);
     } catch {
       unsubSdk = null;
+    }
+
+    // Inside YouTube Playables, rely exclusively on ytgame.system.onResume (no Page Visibility API).
+    if (sdk?.IN_PLAYABLES_ENV) {
+      return () => {
+        if (typeof unsubSdk === 'function') {
+          unsubSdk();
+        }
+      };
     }
 
     const handleVisibility = () => {
@@ -186,42 +206,39 @@ export const playablesSDK = {
   },
 
   async loadProgress() {
-    const local = readLocalProgress();
     const sdk = getSDK();
-    if (!sdk?.game?.loadData) {
-      return local;
+    if (sdk?.IN_PLAYABLES_ENV) {
+      if (!sdk?.game?.loadData) {
+        return defaultProgress();
+      }
+      const cloudRaw = await withTimeout(sdk.game.loadData(), LOAD_TIMEOUT_MS);
+      if (!cloudRaw || typeof cloudRaw !== 'string') {
+        return defaultProgress();
+      }
+      try {
+        return normalizeProgress(JSON.parse(cloudRaw));
+      } catch {
+        return defaultProgress();
+      }
     }
 
-    const cloudRaw = await withTimeout(sdk.game.loadData(), LOAD_TIMEOUT_MS);
-    if (!cloudRaw || typeof cloudRaw !== 'string') {
-      return local;
-    }
-
-    try {
-      const cloud = normalizeProgress(JSON.parse(cloudRaw));
-      const merged = {
-        bestScore: Math.max(local.bestScore, cloud.bestScore),
-        bestCombo: Math.max(local.bestCombo, cloud.bestCombo),
-        gamesPlayed: Math.max(local.gamesPlayed, cloud.gamesPlayed),
-      };
-      writeLocalProgress(merged);
-      return merged;
-    } catch {
-      return local;
-    }
+    return readLocalProgress();
   },
 
   async saveProgress(state) {
     const normalized = normalizeProgress(state);
-    writeLocalProgress(normalized);
     const sdk = getSDK();
-    if (!sdk?.game?.saveData) return;
-
-    try {
-      await withTimeout(sdk.game.saveData(JSON.stringify(normalized)), LOAD_TIMEOUT_MS);
-    } catch {
-      // Safe no-op outside YouTube Playables.
+    if (sdk?.IN_PLAYABLES_ENV) {
+      if (!sdk?.game?.saveData) return;
+      try {
+        await withTimeout(sdk.game.saveData(JSON.stringify(normalized)), LOAD_TIMEOUT_MS);
+      } catch {
+        // Safe no-op if cloud save fails.
+      }
+      return;
     }
+
+    writeLocalProgress(normalized);
   },
 
   async requestInterstitialAd() {

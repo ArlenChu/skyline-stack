@@ -1,15 +1,30 @@
 const WORLD_WIDTH = 420;
 const BLOCK_WIDTH = 120;
-const BLOCK_HEIGHT = 42;
+const MIN_BLOCK_WIDTH = 92;
+const BLOCK_HEIGHT = 44;
 const BEVEL_H = 7;
-const HOOK_HEIGHT = 14;
-const CABLE_LENGTH = 136;
-const PIVOT_ABOVE_TOP = 230;
+const HOOK_HEIGHT = 18;
+const CABLE_LENGTH = 132;
+const PIVOT_ABOVE_TOP = 232;
 const MAX_LIVES = 3;
-const PERFECT_TOLERANCE = 10;
-const LAND_TOLERANCE = BLOCK_WIDTH * 0.5;
-const PRECARIOUS_THRESHOLD = BLOCK_WIDTH * 0.34;
+const PERFECT_TOLERANCE = 8;
 const GRAVITY = 1550;
+const INK_COLOR = '#3d2b24';
+
+const FACADE_PALETTE = [
+  // Terracotta
+  { face: '#d97c5d', light: '#ea9c80', side: '#a8553b', trim: '#f2e4cc', shutter: '#5c4b40', awning: '#4e7a52' },
+  // Warm Plaster Cream
+  { face: '#f0dfc1', light: '#fbf1de', side: '#cab38e', trim: '#e4d4b7', shutter: '#7a5a42', awning: '#c95345' },
+  // Sage Olive
+  { face: '#8ca87d', light: '#abc59c', side: '#657f59', trim: '#efe3cd', shutter: '#4f5d47', awning: '#c95345' },
+  // Dusty Mediterranean Blue
+  { face: '#749bb2', light: '#94b8cd', side: '#527488', trim: '#efe3cd', shutter: '#6e5240', awning: '#d48248' },
+  // Honey Ochre
+  { face: '#e5b86f', light: '#f5d193', side: '#b68945', trim: '#f4e7d2', shutter: '#6c513e', awning: '#4e7a52' },
+  // Muted Rose Stucco
+  { face: '#d48c84', light: '#e7aca5', side: '#a25f58', trim: '#f0e3cf', shutter: '#594a44', awning: '#5b7b8f' },
+];
 
 function lerp(a, b, t) {
   return a + (b - a) * t;
@@ -58,35 +73,45 @@ function makeClouds(count) {
   for (let i = 0; i < count; i += 1) {
     clouds.push({
       x: Math.random() * WORLD_WIDTH - WORLD_WIDTH * 0.5,
-      yOffset: 75 + i * 74 + Math.random() * 24,
-      w: 70 + Math.random() * 75,
-      h: 20 + Math.random() * 12,
-      vx: (i % 2 === 0 ? 1 : -1) * (5 + Math.random() * 8),
-      alpha: 0.16 + Math.random() * 0.14,
+      yOffset: 95 + i * 82 + Math.random() * 24,
+      w: 84 + Math.random() * 78,
+      h: 26 + Math.random() * 14,
+      vx: (i % 2 === 0 ? 1 : -1) * (4 + Math.random() * 7),
+      alpha: 0.72 + Math.random() * 0.2,
     });
   }
   return clouds;
 }
 
-function makeCitySilhouette() {
-  const buildings = [];
-  let cursor = -320;
+function makeVillageHouses() {
+  const houses = [];
+  const wallColors = ['#efe0c4', '#e5cdb0', '#d9a48d', '#f2e6cf', '#ccbda4'];
+  const roofColors = ['#c96c4d', '#b85c42', '#d27e58', '#a8573f'];
+  let cursor = -340;
   let idx = 0;
-  while (cursor < 320) {
-    const w = 24 + ((idx * 17) % 28);
-    const h = 48 + ((idx * 37) % 92);
-    buildings.push({ x: cursor, w, h });
-    cursor += w + 4;
+  while (cursor < 340) {
+    const w = 26 + ((idx * 19) % 24);
+    const h = 34 + ((idx * 29) % 44);
+    houses.push({
+      x: cursor,
+      w,
+      h,
+      wall: wallColors[idx % wallColors.length],
+      roof: roofColors[(idx * 3) % roofColors.length],
+      hasCypress: idx % 3 === 1,
+      hillOffset: 10 + ((idx * 13) % 26),
+    });
+    cursor += w - 2 + ((idx * 7) % 10);
     idx += 1;
   }
-  return buildings;
+  return houses;
 }
 
 const SKY_KEYFRAMES = [
-  { floor: 0, top: [30, 60, 114], bottom: [255, 160, 122] },   // Dawn
-  { floor: 10, top: [74, 34, 98], bottom: [255, 107, 107] },   // Golden Hour
-  { floor: 22, top: [19, 24, 66], bottom: [88, 55, 140] },     // Twilight
-  { floor: 36, top: [5, 8, 22], bottom: [16, 36, 72] },        // Stratosphere
+  { floor: 0, top: [196, 152, 150], bottom: [249, 214, 152] },   // Golden Hour Dusty Rose -> Apricot
+  { floor: 10, top: [138, 88, 120], bottom: [244, 154, 108] },   // Sunset Plum -> Peach
+  { floor: 22, top: [58, 52, 92], bottom: [196, 120, 128] },     // Twilight Lavender -> Dusty Coral
+  { floor: 36, top: [24, 28, 56], bottom: [74, 64, 108] },       // Storybook Night -> Deep Indigo
 ];
 
 export class SkylineStackGame {
@@ -135,7 +160,7 @@ export class SkylineStackGame {
 
     this.stars = makeStars(64);
     this.clouds = makeClouds(6);
-    this.cityBuildings = makeCitySilhouette();
+    this.villageHouses = makeVillageHouses();
 
     this.hueBase = 195 + Math.random() * 140;
     this.elapsed = 0;
@@ -154,13 +179,18 @@ export class SkylineStackGame {
     this.resize();
   }
 
-  // Logarithmic speed curve: approachable through floor 10, brisk and tough toward 20+.
+  // Tuned logarithmic difficulty curve: approachable through 10, demanding at 20+.
   getSwingSpeed(floor) {
-    return 1.45 + 1.15 * Math.log(1 + floor * 0.55);
+    return 1.65 + 1.55 * Math.log(1 + floor * 0.7);
   }
 
   getSwingMaxAngle(floor) {
-    return Math.min(1.02, 0.74 + 0.14 * Math.log(1 + floor * 0.25));
+    return Math.min(1.12, 0.80 + 0.18 * Math.log(1 + floor * 0.35));
+  }
+
+  getBlockWidth(floor) {
+    if (floor <= 12) return BLOCK_WIDTH;
+    return Math.max(MIN_BLOCK_WIDTH, BLOCK_WIDTH - (floor - 12) * 2);
   }
 
   setBestScore(bestScore) {
@@ -278,12 +308,13 @@ export class SkylineStackGame {
 
   _spawnNextBlock(isPreview = false) {
     const floor = this.blocks.length;
-    const speed = isPreview ? 1.35 : this.getSwingSpeed(floor - 1);
+    const speed = isPreview ? 1.45 : this.getSwingSpeed(floor - 1);
     const maxAngle = isPreview ? 0.55 : this.getSwingMaxAngle(floor - 1);
+    const width = isPreview ? BLOCK_WIDTH : this.getBlockWidth(floor);
 
     this.swingAngle = Math.sin(this.swingPhase) * maxAngle;
     this.activeBlock = {
-      w: BLOCK_WIDTH,
+      w: width,
       h: BLOCK_HEIGHT,
       hue: this._blockHue(floor),
       floor,
@@ -334,7 +365,7 @@ export class SkylineStackGame {
 
     const top = this.blocks[this.blocks.length - 1];
     const topX = top.x + this._getBlockSway(this.blocks.length - 1);
-    this._spawnSparkles(topX, top.y + BLOCK_HEIGHT, BLOCK_WIDTH, 22, true);
+    this._spawnSparkles(topX, top.y + BLOCK_HEIGHT, top.w, 22, true);
     this._spawnPopup(topX, top.y + BLOCK_HEIGHT + 34, 'REVIVED! +3 ♥', '#fda4af');
 
     this._spawnNextBlock(false);
@@ -404,20 +435,22 @@ export class SkylineStackGame {
     const top = this.blocks[topIdx];
     const topSurfaceX = top.x + this._getBlockSway(topIdx);
     const dx = fb.x - topSurfaceX;
+    const landTolerance = top.w * 0.5;
+    const precariousThreshold = top.w * 0.34;
 
     // 1. Miss (> 50% overhanging or complete air miss)
-    if (Math.abs(dx) > LAND_TOLERANCE) {
+    if (Math.abs(dx) > landTolerance) {
       const dir = Math.sign(dx || 1);
-      const isEdgeTip = Math.abs(dx) < BLOCK_WIDTH;
+      const isEdgeTip = Math.abs(dx) < (top.w + fb.w) * 0.5;
       const pivotY = this.blocks.length * BLOCK_HEIGHT;
 
       if (isEdgeTip) {
-        const pivotX = topSurfaceX + dir * (BLOCK_WIDTH * 0.5);
+        const pivotX = topSurfaceX + dir * (top.w * 0.5);
         const rx0 = dir * Math.max(4, Math.abs(fb.x - pivotX));
         const ry0 = fb.h * 0.5;
         const iNorm = (fb.w * fb.w + fb.h * fb.h) / 12 + rx0 * rx0 + ry0 * ry0;
         const overhangFrac = clamp(
-          (Math.abs(dx) - BLOCK_WIDTH * 0.5) / (BLOCK_WIDTH * 0.5),
+          (Math.abs(dx) - landTolerance) / (fb.w * 0.5),
           0,
           1
         );
@@ -496,27 +529,27 @@ export class SkylineStackGame {
 
     // 2. Perfect or Offset Land
     const isPerfect = Math.abs(dx) <= PERFECT_TOLERANCE;
-    const isPrecarious = !isPerfect && Math.abs(dx) > PRECARIOUS_THRESHOLD;
+    const isPrecarious = !isPerfect && Math.abs(dx) > precariousThreshold;
     const landedX = isPerfect ? top.x : top.x + dx;
 
     if (isPerfect) {
       this.combo += 1;
       this.maxCombo = Math.max(this.maxCombo, this.combo);
-      this.swayAmplitude = Math.max(0, this.swayAmplitude - 2.5);
+      this.swayAmplitude = Math.max(0, this.swayAmplitude - 4);
     } else {
       this.combo = 0;
-      if (this.blocks.length >= 4) {
-        this.swayAmplitude = Math.min(14, this.swayAmplitude + Math.abs(dx) * 0.08);
+      if (this.blocks.length >= 3) {
+        this.swayAmplitude = Math.min(28, this.swayAmplitude + Math.abs(dx) * 0.14);
       }
     }
 
     const wobbleRatio = isPrecarious
-      ? clamp((Math.abs(dx) - PRECARIOUS_THRESHOLD) / (LAND_TOLERANCE - PRECARIOUS_THRESHOLD), 0, 1)
+      ? clamp((Math.abs(dx) - precariousThreshold) / Math.max(1, landTolerance - precariousThreshold), 0, 1)
       : 0;
     const placed = {
       x: landedX,
       y: this.blocks.length * BLOCK_HEIGHT,
-      w: BLOCK_WIDTH,
+      w: fb.w,
       hue: fb.hue,
       floor: fb.floor,
       offsetFromPrev: isPerfect ? 0 : dx,
@@ -530,8 +563,8 @@ export class SkylineStackGame {
     const placedVisualX = placed.x + this._getBlockSway(this.blocks.length - 1);
 
     if (isPerfect) {
-      this._spawnRing(placedVisualX, placed.y, BLOCK_WIDTH, this.combo >= 3);
-      this._spawnSparkles(placedVisualX, placed.y, BLOCK_WIDTH, 14, this.combo >= 3);
+      this._spawnRing(placedVisualX, placed.y, placed.w, this.combo >= 3);
+      this._spawnSparkles(placedVisualX, placed.y, placed.w, 14, this.combo >= 3);
       this._spawnPopup(
         placedVisualX,
         placed.y + BLOCK_HEIGHT + 16,
@@ -620,7 +653,8 @@ export class SkylineStackGame {
     }
   }
 
-  _spawnRubble(x, y, w, hue) {
+  _spawnRubble(x, y, w, floor) {
+    const pal = FACADE_PALETTE[(floor >= 0 ? floor : 0) % FACADE_PALETTE.length];
     const total = this.reducedMotion ? 8 : 20;
     const speedMult = this.reducedMotion ? 0.45 : 1;
     for (let i = 0; i < total; i += 1) {
@@ -632,7 +666,7 @@ export class SkylineStackGame {
         size: 3 + Math.random() * 5,
         life: 0,
         maxLife: 0.5 + Math.random() * 0.35,
-        color: i % 3 === 0 ? '#e2e8f0' : hslColor(hue, 70, 56),
+        color: i % 3 === 0 ? pal.trim : i % 2 === 0 ? pal.face : '#7a9e67',
       });
     }
   }
@@ -683,7 +717,7 @@ export class SkylineStackGame {
     this.pivotY = lerp(this.pivotY, this.targetPivotY, camEase);
 
     if (this.swayAmplitude > 0.1 && !this.reducedMotion) {
-      this.swayPhase += dt * 1.65;
+      this.swayPhase += dt * 2.2;
     }
 
     if (this.shakeTime > 0) {
@@ -756,9 +790,9 @@ export class SkylineStackGame {
             towerWallX: null,
           });
 
-          this._spawnRing(visualX, removed.y, BLOCK_WIDTH * 1.15, true);
-          this._spawnRubble(visualX, removed.y, BLOCK_WIDTH, removed.hue);
-          this._spawnPopup(visualX, removed.y + BLOCK_HEIGHT + 24, 'SMASHED!', '#fde047');
+          this._spawnRing(visualX, removed.y, removed.w * 1.15, true);
+          this._spawnRubble(visualX, removed.y, removed.w, removed.floor);
+          this._spawnPopup(visualX, removed.y + BLOCK_HEIGHT + 24, 'SMASHED!', '#ffe07d');
 
           if (!this.reducedMotion) {
             this.shakeTime = 0.3;
@@ -767,7 +801,7 @@ export class SkylineStackGame {
 
           this.combo = 0;
           this.score = this.blocks.length - 1;
-          this.swayAmplitude = Math.max(0, this.swayAmplitude - Math.abs(removed.offsetFromPrev || 0) * 0.08);
+          this.swayAmplitude = Math.max(0, this.swayAmplitude - Math.abs(removed.offsetFromPrev || 0) * 0.14);
           this._updateCameraTargets();
 
           this.callbacks.onWreckingSmash?.();
@@ -821,11 +855,13 @@ export class SkylineStackGame {
           d.angularVel += alpha * subDt;
           d.angle += d.angularVel * subDt;
 
-          const support = this.blocks[Math.min(d.supportIdx, this.blocks.length - 1)];
+          const supportIdxClamped = Math.min(d.supportIdx, this.blocks.length - 1);
+          const support = this.blocks[supportIdxClamped];
           const supportX = support
-            ? support.x + this._getBlockSway(Math.min(d.supportIdx, this.blocks.length - 1))
+            ? support.x + this._getBlockSway(supportIdxClamped)
             : 0;
-          const livePivotX = supportX + d.dir * (BLOCK_WIDTH * 0.5);
+          const supportHalfW = (support ? support.w : BLOCK_WIDTH) * 0.5;
+          const livePivotX = supportX + d.dir * supportHalfW;
 
           d.x = livePivotX + rx;
           d.y = d.pivotY + ry - d.h * 0.5;
@@ -1151,41 +1187,53 @@ export class SkylineStackGame {
     ctx.scale(this.scale, this.scale);
     const camOffset = this.cameraY;
 
-    // 5. Distant city silhouette
-    const cityParallax = camOffset * 0.35;
-    if (cityParallax < 360) {
-      const cityAlpha = clamp(1 - cityParallax / 340, 0, 0.24);
-      ctx.fillStyle = `rgba(15, 23, 42, ${cityAlpha.toFixed(3)})`;
-      for (const b of this.cityBuildings) {
-        const screenTopY = -(b.h - cityParallax);
-        ctx.fillRect(b.x, screenTopY, b.w, b.h + 260);
-      }
+    // 5. Distant painted Mediterranean hillside town
+    const townParallax = camOffset * 0.32;
+    if (townParallax < 360) {
+      const townFade = clamp(1 - townParallax / 350, 0, 1);
+      ctx.save();
+      ctx.globalAlpha = townFade;
+      this._drawHillsideTown(ctx, townParallax);
+      ctx.restore();
     }
 
-    // 6. Drifting clouds
-    const cloudFade = clamp(1 - (currentFloor - 14) / 18, 0, 1);
+    // 6. Sunlit multi-puff painted clouds
+    const cloudFade = clamp(1 - (currentFloor - 18) / 18, 0, 1);
     if (cloudFade > 0.01) {
       for (const cloud of this.clouds) {
-        const cy = -(cloud.yOffset - camOffset * 0.55);
+        const cy = -(cloud.yOffset - camOffset * 0.52);
         if (cy < -520 || cy > 260) continue;
-        ctx.fillStyle = `rgba(255, 255, 255, ${(cloud.alpha * cloudFade).toFixed(3)})`;
-        this._drawRoundedPill(ctx, cloud.x - cloud.w * 0.5, cy, cloud.w, cloud.h, cloud.h * 0.5);
-        ctx.fill();
+        this._drawPaintedCloud(ctx, cloud.x, cy, cloud.w, cloud.h, cloud.alpha * cloudFade);
       }
     }
 
-    // 7. Ground foundation pedestal
+    // 7. Warm earthen cobblestone courtyard ground + olive bushes
     const groundY = camOffset;
     if (groundY < 450) {
-      const pedGrad = ctx.createLinearGradient(0, groundY, 0, groundY + 260);
-      pedGrad.addColorStop(0, '#1e293b');
-      pedGrad.addColorStop(1, '#090d16');
-      ctx.fillStyle = pedGrad;
-      ctx.fillRect(-BLOCK_WIDTH * 0.5 - 24, groundY, BLOCK_WIDTH + 48, 280);
+      const groundGrad = ctx.createLinearGradient(0, groundY, 0, groundY + 260);
+      groundGrad.addColorStop(0, '#d8be98');
+      groundGrad.addColorStop(0.25, '#c2a27d');
+      groundGrad.addColorStop(1, '#7c6248');
+      ctx.fillStyle = groundGrad;
+      ctx.fillRect(-520, groundY, 1040, 320);
 
-      // Subtle concrete curb
-      ctx.fillStyle = '#475569';
-      ctx.fillRect(-BLOCK_WIDTH * 0.5 - 28, groundY, BLOCK_WIDTH + 56, 6);
+      // Soft horizon line
+      ctx.strokeStyle = INK_COLOR;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-520, groundY);
+      ctx.lineTo(520, groundY);
+      ctx.stroke();
+
+      // Stone plinth beneath base floor
+      const pedHalfW = BLOCK_WIDTH * 0.5 + 16;
+      ctx.fillStyle = '#a8937c';
+      ctx.fillRect(-pedHalfW, groundY, pedHalfW * 2, 10);
+      ctx.strokeRect(-pedHalfW, groundY, pedHalfW * 2, 10);
+
+      // Cozy bushes framing the tower base
+      this._drawBushCluster(ctx, -BLOCK_WIDTH * 0.5 - 30, groundY, 1);
+      this._drawBushCluster(ctx, BLOCK_WIDTH * 0.5 + 30, groundY, -1);
     }
 
     // 8. Personal best horizon marker
@@ -1194,18 +1242,21 @@ export class SkylineStackGame {
       const bestScreenY = -(bestWorldY - camOffset);
       if (bestScreenY > -this.viewH / this.scale && bestScreenY < this.viewH / this.scale) {
         ctx.save();
-        ctx.strokeStyle = 'rgba(253, 224, 71, 0.55)';
+        ctx.strokeStyle = 'rgba(61, 43, 36, 0.55)';
         ctx.lineWidth = 1.5;
         ctx.setLineDash([6, 6]);
         ctx.beginPath();
-        ctx.moveTo(-210, bestScreenY);
-        ctx.lineTo(210, bestScreenY);
+        ctx.moveTo(-200, bestScreenY);
+        ctx.lineTo(200, bestScreenY);
         ctx.stroke();
         ctx.setLineDash([]);
-        ctx.fillStyle = 'rgba(253, 224, 71, 0.9)';
-        ctx.font = '700 10px system-ui, -apple-system, sans-serif';
-        ctx.textAlign = 'right';
-        ctx.fillText(`BEST ${this.bestScore}`, 190, bestScreenY - 5);
+        ctx.fillStyle = 'rgba(45, 31, 24, 0.78)';
+        this._drawRoundedPill(ctx, 134, bestScreenY - 16, 58, 15, 7);
+        ctx.fill();
+        ctx.fillStyle = '#f5d17a';
+        ctx.font = '800 9px system-ui, -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(`BEST ${this.bestScore}`, 163, bestScreenY - 5);
         ctx.restore();
       }
     }
@@ -1333,92 +1384,245 @@ export class SkylineStackGame {
     ctx.restore();
   }
 
+  _drawHillsideTown(ctx, parallax) {
+    // Rolling warm golden hills
+    ctx.fillStyle = '#d3b58c';
+    ctx.beginPath();
+    ctx.moveTo(-520, parallax + 40);
+    ctx.quadraticCurveTo(-220, parallax - 72, -30, parallax - 18);
+    ctx.quadraticCurveTo(180, parallax - 95, 520, parallax - 24);
+    ctx.lineTo(520, parallax + 260);
+    ctx.lineTo(-520, parallax + 260);
+    ctx.closePath();
+    ctx.fill();
+
+    // Closer olive hill ridge
+    ctx.fillStyle = '#b4ab7c';
+    ctx.beginPath();
+    ctx.moveTo(-520, parallax + 20);
+    ctx.quadraticCurveTo(-180, parallax - 46, 20, parallax - 8);
+    ctx.quadraticCurveTo(220, parallax - 58, 520, parallax - 6);
+    ctx.lineTo(520, parallax + 260);
+    ctx.lineTo(-520, parallax + 260);
+    ctx.closePath();
+    ctx.fill();
+
+    // Distant village houses with terracotta pitched roofs
+    for (const h of this.villageHouses) {
+      const baseY = parallax;
+      const topY = baseY - h.h;
+      ctx.fillStyle = h.wall;
+      ctx.strokeStyle = 'rgba(61, 43, 36, 0.48)';
+      ctx.lineWidth = 1;
+      ctx.fillRect(h.x, topY, h.w, h.h);
+      ctx.strokeRect(h.x, topY, h.w, h.h);
+
+      // Pitched terracotta roof
+      ctx.fillStyle = h.roof;
+      ctx.beginPath();
+      ctx.moveTo(h.x - 3, topY + 2);
+      ctx.lineTo(h.x + h.w * 0.5, topY - 10);
+      ctx.lineTo(h.x + h.w + 3, topY + 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Tiny glowing windows
+      ctx.fillStyle = 'rgba(255, 224, 140, 0.7)';
+      const cols = Math.max(1, Math.floor((h.w - 8) / 10));
+      for (let c = 0; c < cols; c += 1) {
+        ctx.fillRect(h.x + 5 + c * 9, topY + 8, 5, 7);
+      }
+
+      if (h.hasCypress) {
+        ctx.fillStyle = '#6f8557';
+        ctx.beginPath();
+        ctx.ellipse(h.x - 4, baseY - 14, 4.5, 14, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  _drawPaintedCloud(ctx, x, y, w, h, alpha) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    // Soft warm apricot underside
+    ctx.fillStyle = '#ecc098';
+    ctx.beginPath();
+    ctx.ellipse(x, y + h * 0.16, w * 0.48, h * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sunlit cream puffs on top
+    ctx.fillStyle = '#fff5de';
+    ctx.beginPath();
+    ctx.ellipse(x - w * 0.24, y, w * 0.26, h * 0.4, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, y - h * 0.18, w * 0.3, h * 0.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(x + w * 0.25, y + h * 0.02, w * 0.24, h * 0.36, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  _drawBushCluster(ctx, x, groundY, dir) {
+    ctx.save();
+    ctx.fillStyle = '#678052';
+    ctx.strokeStyle = INK_COLOR;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(x, groundY - 4, 13, Math.PI, 0);
+    ctx.arc(x + dir * 16, groundY - 2, 10, Math.PI, 0);
+    ctx.arc(x - dir * 12, groundY - 2, 9, Math.PI, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#8aa86d';
+    ctx.beginPath();
+    ctx.arc(x - 2, groundY - 9, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
   _drawCraneAndPayload(ctx, camOffset) {
     const pivotScreenY = -(this.pivotY - camOffset);
-
-    // Retract hook slightly during wrecking animation or dropping
     let retract = 0;
     if (this.wrecking) {
       retract = Math.sin(Math.min(this.wrecking.progress * 2, 1) * Math.PI * 0.5) * 65;
     }
 
-    // Crane overhead steel trolley / beam
-    const beamY = pivotScreenY - 12;
     ctx.save();
-    ctx.fillStyle = '#334155';
-    ctx.fillRect(-34, beamY - 6, 68, 12);
-    ctx.fillStyle = '#facc15';
-    ctx.fillRect(-20, beamY - 3, 40, 6);
-    ctx.fillStyle = '#0f172a';
-    ctx.beginPath();
-    ctx.arc(0, pivotScreenY, 5, 0, Math.PI * 2);
-    ctx.fill();
 
-    // Determine cable angle & hook position
+    // 1. Full Yellow Industrial Lattice Truss Jib extending from right edge
+    const jibTopY = pivotScreenY - 24;
+    const jibBottomY = pivotScreenY - 6;
+    const jibLeftX = -155;
+    const jibRightX = 480;
+
+    // Tension tie cables above jib
+    ctx.strokeStyle = '#5c4b40';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(jibRightX - 80, jibTopY - 46);
+    ctx.lineTo(jibLeftX + 18, jibTopY);
+    ctx.moveTo(jibRightX - 80, jibTopY - 46);
+    ctx.lineTo(80, jibTopY);
+    ctx.stroke();
+
+    // Jib truss background shadow fill
+    ctx.fillStyle = 'rgba(200, 135, 36, 0.22)';
+    ctx.fillRect(jibLeftX, jibTopY, jibRightX - jibLeftX, jibBottomY - jibTopY);
+
+    // Diagonal lattice struts
+    ctx.strokeStyle = '#d4952b';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    const bayW = 22;
+    for (let x = jibLeftX + 8; x < jibRightX - bayW; x += bayW) {
+      ctx.moveTo(x, jibBottomY);
+      ctx.lineTo(x + bayW * 0.5, jibTopY);
+      ctx.lineTo(x + bayW, jibBottomY);
+    }
+    ctx.stroke();
+
+    // Main yellow jib chords with ink outline
+    ctx.fillStyle = '#eab042';
+    ctx.strokeStyle = INK_COLOR;
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(jibLeftX, jibTopY - 3, jibRightX - jibLeftX, 5);
+    ctx.strokeRect(jibLeftX, jibTopY - 3, jibRightX - jibLeftX, 5);
+    ctx.fillRect(jibLeftX - 4, jibBottomY - 2, jibRightX - jibLeftX + 4, 6);
+    ctx.strokeRect(jibLeftX - 4, jibBottomY - 2, jibRightX - jibLeftX + 4, 6);
+
+    // Trolley carriage at center
+    ctx.fillStyle = '#73655a';
+    ctx.fillRect(-18, jibBottomY - 2, 36, 10);
+    ctx.strokeRect(-18, jibBottomY - 2, 36, 10);
+
+    // 2. Twin taut hoist cables -> hazard pulley block -> spreader jaws
     const isHolding = this.phase === 'swinging' && Boolean(this.activeBlock);
     const angle = isHolding ? this.swingAngle : this.swingAngle * 0.25;
     const cableLen = Math.max(44, CABLE_LENGTH - retract);
     const hookX = Math.sin(angle) * cableLen;
     const hookScreenY = pivotScreenY + Math.cos(angle) * cableLen;
 
-    // Steel cable
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#4a3d35';
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.moveTo(0, pivotScreenY);
-    ctx.lineTo(hookX, hookScreenY);
+    ctx.moveTo(-5, pivotScreenY);
+    ctx.lineTo(hookX - 3, hookScreenY - 12);
+    ctx.moveTo(5, pivotScreenY);
+    ctx.lineTo(hookX + 3, hookScreenY - 12);
     ctx.stroke();
 
-    // Hook housing & clamping jaws
+    // Hazard-striped pulley block & curved hook
     ctx.save();
-    ctx.translate(hookX, hookScreenY);
-    ctx.rotate(-angle * 0.5);
-
-    ctx.fillStyle = '#eab308';
-    ctx.fillRect(-12, -2, 24, 10);
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(-8, 1, 16, 4);
-
-    // Animated left/right jaws
-    const jawSpread = isHolding ? 0 : 0.45;
-    ctx.strokeStyle = '#94a3b8';
+    ctx.translate(hookX, hookScreenY - 14);
+    ctx.rotate(-angle * 0.45);
+    ctx.fillStyle = '#eab042';
+    ctx.strokeStyle = INK_COLOR;
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(-9, -8, 18, 16);
+    ctx.strokeRect(-9, -8, 18, 16);
+    // Hazard stripes
+    ctx.fillStyle = INK_COLOR;
+    ctx.fillRect(-6, -4, 12, 3);
+    ctx.fillRect(-6, 2, 12, 3);
+    // Iron hook ring
+    ctx.strokeStyle = '#5a5049';
     ctx.lineWidth = 3;
-    ctx.lineCap = 'round';
-
-    ctx.save();
-    ctx.translate(-10, 8);
-    ctx.rotate(-jawSpread);
     ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(-4, HOOK_HEIGHT - 4);
-    ctx.lineTo(3, HOOK_HEIGHT);
+    ctx.arc(0, 12, 5, Math.PI * 0.2, Math.PI * 1.6);
     ctx.stroke();
     ctx.restore();
 
+    // Spreader cables & articulated jaws
+    const gripHalfW = (isHolding && this.activeBlock ? this.activeBlock.w : BLOCK_WIDTH) * 0.5;
+    const jawSpread = isHolding ? 0 : 12;
+    const jawTopY = hookScreenY + 2;
+    const jawTipY = hookScreenY + HOOK_HEIGHT + (isHolding ? 20 : 6);
+
     ctx.save();
-    ctx.translate(10, 8);
-    ctx.rotate(jawSpread);
+    ctx.strokeStyle = '#4a3d35';
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(4, HOOK_HEIGHT - 4);
-    ctx.lineTo(-3, HOOK_HEIGHT);
+    ctx.moveTo(hookX, jawTopY);
+    ctx.lineTo(hookX - gripHalfW - jawSpread, jawTipY - 16);
+    ctx.moveTo(hookX, jawTopY);
+    ctx.lineTo(hookX + gripHalfW + jawSpread, jawTipY - 16);
     ctx.stroke();
+
+    // Chunky iron clamping jaws
+    ctx.fillStyle = '#787069';
+    ctx.strokeStyle = INK_COLOR;
+    ctx.lineWidth = 1.6;
+
+    // Left clamp
+    ctx.save();
+    ctx.translate(hookX - gripHalfW - 4 - jawSpread, jawTipY - 18);
+    ctx.rotate(-angle * 0.35 - (isHolding ? 0 : 0.28));
+    ctx.fillRect(-6, 0, 8, 22);
+    ctx.strokeRect(-6, 0, 8, 22);
     ctx.restore();
 
+    // Right clamp
+    ctx.save();
+    ctx.translate(hookX + gripHalfW - 2 + jawSpread, jawTipY - 18);
+    ctx.rotate(-angle * 0.35 + (isHolding ? 0 : 0.28));
+    ctx.fillRect(0, 0, 8, 22);
+    ctx.strokeRect(0, 0, 8, 22);
+    ctx.restore();
     ctx.restore();
 
-    // Hanging payload block
+    // 3. Hanging payload block
     if (isHolding && this.activeBlock) {
       const b = this.activeBlock;
       const pose = this._getHangingPose(this.swingAngle);
       const blockScreenBottomY = -(pose.blockBottomY - camOffset);
       ctx.save();
       if (this.state === 'title') {
-        ctx.globalAlpha = 0.9;
+        ctx.globalAlpha = 0.94;
       }
       ctx.translate(pose.hookX, blockScreenBottomY - b.h * 0.5);
       ctx.rotate(pose.blockAngle);
-      this._drawBlock(ctx, 0, b.h * 0.5, b.w, b.h, b.hue, 0, b.floor);
+      this._drawBlock(ctx, 0, b.h * 0.5, b.w, b.h, b.hue, 0, b.floor, true);
       ctx.restore();
     }
 
@@ -1484,63 +1688,247 @@ export class SkylineStackGame {
     ctx.restore();
   }
 
-  _drawBlock(ctx, centerX, bottomY, width, height, hue, flash, floor) {
+  _drawBlock(ctx, centerX, bottomY, width, height, _hue, flash, floor, isHanging = false) {
     const left = centerX - width * 0.5;
     const top = bottomY - height;
+    const pal = FACADE_PALETTE[(floor >= 0 ? floor : 0) % FACADE_PALETTE.length];
+    const sideW = Math.min(18, width * 0.17);
+    const frontW = width - sideW;
 
-    // Front facade
-    const faceGrad = ctx.createLinearGradient(left, top, left + width, bottomY);
-    faceGrad.addColorStop(0, hslColor(hue, 72, 54));
-    faceGrad.addColorStop(1, hslColor(hue + 14, 68, 40));
-    ctx.fillStyle = faceGrad;
-    ctx.fillRect(left, top, width, height);
+    ctx.save();
 
-    // Top bevel roof trim
-    ctx.fillStyle = hslColor(hue, 82, 70);
-    ctx.fillRect(left, top, width, BEVEL_H);
+    // 1. Main front facade + 2.5D shaded right return
+    ctx.fillStyle = pal.face;
+    ctx.fillRect(left, top + BEVEL_H, frontW, height - BEVEL_H);
+    ctx.fillStyle = pal.side;
+    ctx.fillRect(left + frontW, top + BEVEL_H, sideW, height - BEVEL_H);
 
-    // Right-side depth shade
-    const sideShadeW = Math.min(10, width * 0.16);
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
-    ctx.fillRect(left + width - sideShadeW, top + BEVEL_H, sideShadeW, height - BEVEL_H);
+    // Subtle sunlit plaster highlight strip on left edge
+    ctx.fillStyle = pal.light;
+    ctx.globalAlpha = 0.45;
+    ctx.fillRect(left + 1, top + BEVEL_H + 1, 5, height - BEVEL_H - 2);
+    ctx.globalAlpha = 1;
 
-    // Architectural windows
+    // Subtle exposed-brick patch on alternating floors
+    if (floor >= 0 && floor % 2 === 1 && frontW > 70) {
+      ctx.fillStyle = 'rgba(165, 86, 62, 0.45)';
+      ctx.fillRect(left + frontW - 14, bottomY - 12, 6, 3);
+      ctx.fillRect(left + frontW - 10, bottomY - 8, 6, 3);
+      ctx.fillRect(left + frontW - 16, bottomY - 5, 6, 3);
+    }
+
+    // 2. Top cornice trim (or scalloped terracotta roof tiles while hanging!)
+    if (isHanging) {
+      ctx.fillStyle = '#c86848';
+      ctx.fillRect(left - 2, top - 1, width + 4, BEVEL_H + 2);
+      ctx.strokeStyle = INK_COLOR;
+      ctx.lineWidth = 1.2;
+      for (let tx = left; tx < left + width - 4; tx += 9) {
+        ctx.beginPath();
+        ctx.moveTo(tx, top - 1);
+        ctx.lineTo(tx, top + BEVEL_H + 1);
+        ctx.stroke();
+      }
+      ctx.strokeRect(left - 2, top - 1, width + 4, BEVEL_H + 2);
+    } else {
+      ctx.fillStyle = pal.trim;
+      ctx.fillRect(left - 2, top, width + 4, BEVEL_H);
+      ctx.strokeStyle = INK_COLOR;
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(left - 2, top, width + 4, BEVEL_H);
+    }
+
+    // 3. Hand-drawn outer ink border & vertical corner crease
+    ctx.strokeStyle = INK_COLOR;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(left, top + BEVEL_H, width, height - BEVEL_H);
+    ctx.beginPath();
+    ctx.moveTo(left + frontW, top + BEVEL_H);
+    ctx.lineTo(left + frontW, bottomY);
+    ctx.stroke();
+
+    // 4. Floor details (lobby door, awning, windows, shutters, balconies, flowerboxes)
     if (floor === 0) {
-      // Ground lobby entrance arch/doors
-      ctx.fillStyle = 'rgba(254, 240, 138, 0.75)';
-      ctx.fillRect(centerX - 16, bottomY - 22, 13, 20);
-      ctx.fillRect(centerX + 3, bottomY - 22, 13, 20);
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
-      ctx.fillRect(left + 10, top + BEVEL_H + 6, 22, 12);
-      ctx.fillRect(left + width - 32, top + BEVEL_H + 6, 22, 12);
-    } else if (floor > 0 && width >= 48) {
-      const cols = 4;
-      const winW = 14;
-      const winH = 16;
-      const gap = 8;
-      const totalW = cols * winW + (cols - 1) * gap;
-      const startX = centerX - totalW * 0.5;
-      const winY = top + BEVEL_H + (height - BEVEL_H - winH) * 0.5;
+      // Wooden paneled front door
+      const doorX = left + 18;
+      const doorW = 16;
+      const doorH = 24;
+      ctx.fillStyle = '#8b6243';
+      ctx.fillRect(doorX, bottomY - doorH, doorW, doorH);
+      ctx.strokeRect(doorX, bottomY - doorH, doorW, doorH);
+      ctx.fillStyle = '#e6c58a';
+      ctx.fillRect(doorX + 3, bottomY - doorH + 4, 10, 8);
 
-      for (let i = 0; i < cols; i += 1) {
-        const wx = startX + i * (winW + gap);
-        const lit = ((floor * 7 + i * 3) % 5) !== 0;
-        ctx.fillStyle = lit ? 'rgba(254, 249, 195, 0.55)' : 'rgba(15, 23, 42, 0.28)';
-        ctx.fillRect(wx, winY, winW, winH);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
-        ctx.fillRect(wx, winY, winW, 3);
+      // Green-and-cream striped shop awning over door
+      this._drawAwning(ctx, doorX - 6, bottomY - doorH - 6, doorW + 12, 8, pal.awning);
+
+      // Warm barred lobby window
+      this._drawMullionWindow(ctx, left + frontW - 30, top + BEVEL_H + 9, 18, 17, false, null);
+      // Small side window
+      if (sideW >= 12) {
+        this._drawMullionWindow(ctx, left + frontW + 4, top + BEVEL_H + 10, Math.max(6, sideW - 8), 15, true, null);
+      }
+    } else if (floor > 0 && frontW >= 54) {
+      const winW = 18;
+      const winH = 19;
+      const winY = top + BEVEL_H + 8;
+      const x1 = left + frontW * 0.27 - winW * 0.5;
+      const x2 = left + frontW * 0.72 - winW * 0.5;
+
+      const style = floor % 4;
+      // Left window
+      this._drawMullionWindow(ctx, x1, winY, winW, winH, floor % 5 === 0, style === 1 ? pal.shutter : null);
+      // Right window
+      this._drawMullionWindow(ctx, x2, winY, winW, winH, (floor + 2) % 5 === 0, style === 3 ? pal.shutter : null);
+
+      // Side window
+      if (sideW >= 13) {
+        this._drawMullionWindow(ctx, left + frontW + 4, winY + 1, sideW - 8, 16, true, null);
+      }
+
+      // Per-floor storybook charm
+      if (style === 1) {
+        this._drawAwning(ctx, x1 - 4, winY - 5, winW + 8, 7, pal.awning);
+      } else if (style === 2) {
+        this._drawBalcony(ctx, x1 - 4, winY + winH - 7, winW + 8, 9);
+        this._drawFlowerbox(ctx, x2 - 1, winY + winH - 1, winW + 2);
+      } else if (style === 3) {
+        this._drawFlowerbox(ctx, x1 - 1, winY + winH - 1, winW + 2);
+        this._drawBalcony(ctx, x2 - 4, winY + winH - 7, winW + 8, 9);
+      } else {
+        this._drawFlowerbox(ctx, x2 - 1, winY + winH - 1, winW + 2);
+      }
+
+      // Trailing corner ivy on every 3rd floor
+      if (floor % 3 === 0) {
+        this._drawIvy(ctx, left + (floor % 6 === 0 ? 1 : frontW - 2), top + BEVEL_H, floor % 6 === 0 ? 1 : -1);
       }
     }
 
-    // Bottom seam hairline
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
-    ctx.fillRect(left, bottomY - 1.5, width, 1.5);
-
-    // Perfect placement flash
+    // Perfect placement warm golden flash
     if (flash > 0.01) {
-      ctx.fillStyle = `rgba(255, 255, 255, ${(flash * 0.55).toFixed(3)})`;
+      ctx.fillStyle = `rgba(255, 245, 200, ${(flash * 0.6).toFixed(3)})`;
       ctx.fillRect(left, top, width, height);
     }
+
+    ctx.restore();
+  }
+
+  _drawMullionWindow(ctx, x, y, w, h, dim, shutterColor) {
+    // Shutters flanking window
+    if (shutterColor) {
+      ctx.fillStyle = shutterColor;
+      ctx.strokeStyle = INK_COLOR;
+      ctx.lineWidth = 1;
+      ctx.fillRect(x - 6, y, 5, h);
+      ctx.strokeRect(x - 6, y, 5, h);
+      ctx.fillRect(x + w + 1, y, 5, h);
+      ctx.strokeRect(x + w + 1, y, 5, h);
+    }
+
+    // Glowing glass or cool dusk glass
+    if (dim) {
+      ctx.fillStyle = '#5c6670';
+    } else {
+      const wg = ctx.createLinearGradient(x, y, x, y + h);
+      wg.addColorStop(0, '#ffe89c');
+      wg.addColorStop(1, '#e8a84a');
+      ctx.fillStyle = wg;
+    }
+    ctx.strokeStyle = INK_COLOR;
+    ctx.lineWidth = 1.2;
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeRect(x, y, w, h);
+
+    // Cross mullions
+    ctx.beginPath();
+    ctx.moveTo(x + w * 0.5, y);
+    ctx.lineTo(x + w * 0.5, y + h);
+    if (h >= 16) {
+      ctx.moveTo(x, y + h * 0.5);
+      ctx.lineTo(x + w, y + h * 0.5);
+    }
+    ctx.stroke();
+
+    // Window sill
+    ctx.fillStyle = '#efe2cb';
+    ctx.fillRect(x - 1.5, y + h - 1, w + 3, 2.5);
+  }
+
+  _drawAwning(ctx, x, y, w, h, stripeColor) {
+    ctx.save();
+    ctx.fillStyle = '#f8f0df';
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = stripeColor;
+    for (let sx = x; sx < x + w; sx += 7) {
+      ctx.fillRect(sx, y, Math.min(3.5, x + w - sx), h);
+    }
+    ctx.strokeStyle = INK_COLOR;
+    ctx.lineWidth = 1.1;
+    ctx.strokeRect(x, y, w, h);
+    ctx.restore();
+  }
+
+  _drawBalcony(ctx, x, y, w, h) {
+    ctx.save();
+    ctx.strokeStyle = INK_COLOR;
+    ctx.lineWidth = 1.3;
+    ctx.strokeRect(x, y, w, h);
+    for (let bx = x + 4; bx < x + w; bx += 4) {
+      ctx.beginPath();
+      ctx.moveTo(bx, y);
+      ctx.lineTo(bx, y + h);
+      ctx.stroke();
+    }
+    // Tiny terracotta pot peeking over rail
+    ctx.fillStyle = '#c46c4e';
+    ctx.fillRect(x + 3, y - 3, 5, 4);
+    ctx.fillStyle = '#6c9157';
+    ctx.beginPath();
+    ctx.arc(x + 5.5, y - 5, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  _drawFlowerbox(ctx, x, y, w) {
+    ctx.save();
+    ctx.fillStyle = '#9c5a40';
+    ctx.strokeStyle = INK_COLOR;
+    ctx.lineWidth = 1;
+    ctx.fillRect(x, y, w, 4.5);
+    ctx.strokeRect(x, y, w, 4.5);
+    // Tiny foliage & blooms
+    ctx.fillStyle = '#5f8a4e';
+    for (let fx = x + 3; fx < x + w - 2; fx += 5) {
+      ctx.beginPath();
+      ctx.arc(fx, y - 1, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#e86d6d';
+    ctx.fillRect(x + 4, y - 2.5, 2.2, 2.2);
+    ctx.fillRect(x + w - 7, y - 2.5, 2.2, 2.2);
+    ctx.restore();
+  }
+
+  _drawIvy(ctx, x, y, dir) {
+    ctx.save();
+    ctx.fillStyle = '#5f834b';
+    ctx.strokeStyle = INK_COLOR;
+    ctx.lineWidth = 0.8;
+    const blobs = [
+      { dx: 0, dy: 2, r: 4 },
+      { dx: dir * 6, dy: 5, r: 3.5 },
+      { dx: dir * 11, dy: 3, r: 3 },
+      { dx: dir * 3, dy: 11, r: 3.2 },
+      { dx: dir * 7, dy: 16, r: 2.5 },
+    ];
+    for (const b of blobs) {
+      ctx.beginPath();
+      ctx.arc(x + b.dx, y + b.dy, b.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   _drawRoundedPill(ctx, x, y, w, h, r) {
